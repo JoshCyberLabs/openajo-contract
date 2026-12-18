@@ -50,6 +50,12 @@ here without a version bump.
 - `circle`: the one-hour minimum cycle length is the public constant
   `MIN_PERIOD_SECS` instead of a literal in `create_circle`'s validation. The
   value (`3600`) and the interface are unchanged.
+- `circle`: the `DataKey` enum lives in `storage.rs` instead of `types.rs`. The
+  stored keys are unchanged.
+- Documentation: `contracts/circle` and `contracts/reputation` each have a
+  `README.md`, every error variant says which functions raise it, and the
+  `circle` crate docs explain deposit and slash accounting with a worked
+  example that a test runs.
 - `circle`: `leave` drops the member with `first_index_of` and `remove`
   instead of rebuilding the members vector. Join order, and so payout order, is
   unchanged.

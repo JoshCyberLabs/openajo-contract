@@ -6,7 +6,8 @@ use soroban_sdk::token;
 use soroban_sdk::{panic_with_error, vec, Address, Env, Vec};
 
 use crate::errors::Error;
-use crate::types::{Circle, CircleStatus, DataKey, GlobalConfig, MemberState};
+use crate::storage::DataKey;
+use crate::types::{Circle, CircleStatus, GlobalConfig, MemberState};
 use crate::ReputationClient;
 
 /// Whether the current cycle of an `Active` circle may be settled now: every

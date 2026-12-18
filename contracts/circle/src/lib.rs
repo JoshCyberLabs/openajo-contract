@@ -7,6 +7,61 @@
 //! pot to each member in join order, one cycle at a time. Missed contributions
 //! are slashed from the member's deposit; a deposit that cannot cover a miss
 //! marks the member defaulted (skipped in rotation, reported to `reputation`).
+//!
+//! # Deposit and slash accounting
+//!
+//! A member's deposit is tracked in `MemberState::deposit_remaining`. It only
+//! ever goes down, and it ends at zero in every finished or cancelled circle.
+//!
+//! 1. **Escrow.** Creating or joining a circle transfers `deposit` from the
+//!    member to the contract and sets `deposit_remaining = deposit`. While the
+//!    circle is `Open`, `leave`, `remove_member` and `cancel` return it in full.
+//! 2. **Slash.** When `settle_cycle` runs, each active member who did not pay
+//!    the cycle loses `min(deposit_remaining, contribution)`. The slash joins
+//!    the pot in place of the missing contribution. The tokens are already in
+//!    escrow, so this moves no tokens until the pot is paid out.
+//! 3. **Default.** If the slash is smaller than `contribution`, the member
+//!    defaults. The slash took everything that was left, so their
+//!    `deposit_remaining` is zero and nothing is refunded. They can no longer
+//!    contribute or receive a pot, and later pots are one contribution smaller.
+//!    A pot they received before defaulting stays with them.
+//! 4. **Refund.** When no active member is still owed a pot, the circle
+//!    completes and every member who has not defaulted gets their
+//!    `deposit_remaining` back: the deposit minus any slashes.
+//!
+//! Between cycles the contract therefore holds, for each circle, exactly the
+//! sum of its members' `deposit_remaining`.
+//!
+//! ## Worked example
+//!
+//! Members A, B, C and D start with 1000 each and join in that order. The
+//! contribution is 100 and the deposit 150, with no protocol fee or keeper
+//! reward. D never contributes.
+//!
+//! | Step | What happens | A | B | C | D | Escrow |
+//! | --- | --- | ---: | ---: | ---: | ---: | ---: |
+//! | Joined | Each escrows 150 | 850 | 850 | 850 | 850 | 600 |
+//! | Cycle 0 | D is slashed 100 and has 50 left; A receives 400 | 1150 | 750 | 750 | 850 | 500 |
+//! | Cycle 1 | D is slashed the last 50 and defaults; B receives 350 | 1050 | 1000 | 650 | 850 | 450 |
+//! | Cycle 2 | C receives 300; the circle completes | 950 | 900 | 850 | 850 | 450 |
+//! | Refund | A, B and C each get 150 back | 1100 | 1050 | 1000 | 850 | 0 |
+//!
+//! The refund happens in the same `settle_cycle` call as cycle 2. D loses the
+//! whole deposit of 150: 100 of it went to A and 50 to B. C, last in the order,
+//! breaks even, because D had nothing left to cover the third pot. The balances
+//! still add up to 4000.
+//!
+//! ## Special cases
+//!
+//! - **Keeper reward and protocol fee.** Both come out of the pot before the
+//!   recipient is paid, never out of `deposit_remaining`. The keeper reward is
+//!   a share of that cycle's slashes; the fee is a share of what is left.
+//! - **No recipient left.** If a settlement's defaults remove every member who
+//!   was still owed a pot, each payer gets their contribution back plus an
+//!   equal share of the slashes (the first payer also gets the rounding
+//!   remainder). If nobody paid, each slash goes back to the member it came
+//!   from. No fee or keeper reward is taken in either case.
+//!
 //! A circle may also set `max_misses`, after which a member is exited with
 //! what is left of their deposit instead of staying until they default.
 
@@ -25,8 +80,9 @@ use soroban_sdk::{
     contract, contractclient, contractimpl, panic_with_error, token, vec, Address, BytesN, Env,
     String, Vec,
 };
+use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
-use types::{Circle, CircleParams, CircleStatus, DataKey, GlobalConfig, MemberState};
+use types::{Circle, CircleParams, CircleStatus, GlobalConfig, MemberState};
 
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
@@ -943,6 +999,8 @@ mod test;
 mod test_utils;
 
 mod test_invariants;
+
+mod test_accounting;
 
 mod test_reputation;
 

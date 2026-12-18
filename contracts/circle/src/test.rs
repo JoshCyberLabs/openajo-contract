@@ -2771,10 +2771,10 @@ fn create_circle_extends_persistent_ttl() {
         &0u32,
     );
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2806,9 +2806,9 @@ fn join_extends_persistent_ttl() {
     );
     f.client.join(&id, b);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Members(id),
-        crate::types::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Members(id),
+        crate::storage::DataKey::Member(id, b.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2837,7 +2837,7 @@ fn leave_extends_persistent_ttl() {
     );
     f.client.join(&id, b);
     f.client.leave(&id, b);
-    let key = crate::types::DataKey::Members(id);
+    let key = crate::storage::DataKey::Members(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2865,10 +2865,10 @@ fn cancel_extends_persistent_ttl() {
     f.client.join(&id, b);
     f.client.cancel(&id, a);
     for key in [
-        crate::types::DataKey::Circle(id),
-        crate::types::DataKey::Member(id, a.clone()),
-        crate::types::DataKey::Member(id, b.clone()),
-        crate::types::DataKey::OpenCircles(a.clone()),
+        crate::storage::DataKey::Circle(id),
+        crate::storage::DataKey::Member(id, a.clone()),
+        crate::storage::DataKey::Member(id, b.clone()),
+        crate::storage::DataKey::OpenCircles(a.clone()),
     ] {
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
@@ -2887,13 +2887,13 @@ fn settle_cycle_extends_persistent_ttl() {
     }
     f.client.settle_cycle(&id, &f.members[0]);
     for m in f.members.iter() {
-        let key = crate::types::DataKey::Member(id, m.clone());
+        let key = crate::storage::DataKey::Member(id, m.clone());
         let ttl = f.env.as_contract(&f.client.address, || {
             f.env.storage().persistent().get_ttl(&key)
         });
         assert!(ttl >= 518_400, "settle_cycle did not extend persistent TTL");
     }
-    let key = crate::types::DataKey::Circle(id);
+    let key = crate::storage::DataKey::Circle(id);
     let ttl = f.env.as_contract(&f.client.address, || {
         f.env.storage().persistent().get_ttl(&key)
     });
@@ -2917,7 +2917,7 @@ fn paid_flags_removed_after_settlement() {
     // After settlement the Paid flags for cycle 0 must be absent from
     // temporary storage.  `as_contract` runs the closure in the circle
     // contract's storage context so we can inspect its temporary keys.
-    use crate::types::DataKey;
+    use crate::storage::DataKey;
     for m in [a, b, c] {
         let gone = f.env.as_contract(&f.client.address, || {
             !f.env
@@ -2944,7 +2944,7 @@ fn paid_flags_removed_even_after_deadline_settlement() {
     advance_past_deadline(&f, id);
     f.client.settle_cycle(&id, &f.members[0]);
 
-    use crate::types::DataKey;
+    use crate::storage::DataKey;
     // Flags for the two payers must be gone.
     for m in [a, b] {
         let gone = f.env.as_contract(&f.client.address, || {

@@ -2,39 +2,6 @@ use soroban_sdk::{contracttype, Address, BytesN};
 
 #[contracttype]
 #[derive(Clone)]
-pub enum DataKey {
-    /// GlobalConfig — instance storage.
-    Config,
-    /// u32 total circles ever created — instance storage.
-    Count,
-    /// Circle by id — persistent storage.
-    Circle(u32),
-    /// Vec<Address> members in join order — persistent storage.
-    Members(u32),
-    /// MemberState by (circle, address) — persistent storage.
-    Member(u32, Address),
-    /// bool contributed for (circle, cycle, address) — temporary storage.
-    Paid(u32, u32, Address),
-    /// Re-entrancy guard: set while settle_due_cycle is executing for this
-    /// circle — instance storage.
-    Settling(u32),
-    /// u32 count of Open circles for a creator — persistent storage.
-    OpenCircles(Address),
-    /// Vec<Address> custom payout order set by creator — persistent storage.
-    PayoutOrder(u32),
-    /// i128 cumulative protocol fees transferred to the fee recipient across
-    /// all settlements, reset on admin withdrawal (#261) — instance storage.
-    TotalFees,
-    /// bool: whether the token allow-list is enforced on create (#260).
-    /// Instance storage.
-    AllowlistEnabled,
-    /// bool marker: a token address permitted when the allow-list is enabled
-    /// (#260) — persistent storage.
-    TokenAllowed(Address),
-}
-
-#[contracttype]
-#[derive(Clone)]
 pub struct GlobalConfig {
     pub admin: Address,
     pub reputation: Address,
