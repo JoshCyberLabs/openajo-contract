@@ -230,6 +230,25 @@ differs from `from`) plus `received` with the token and amount. Requires `from`
 auth. Tokens sent to the circle's address with a bare `transfer` are **not**
 observed and **not** credited.
 
+### Anchor deposits (#341)
+
+Lets a member contribute with fiat through a SEP-24 or SEP-31 anchor. The flow,
+and why it is built this way, is in [Anchor deposits](../design/anchor-deposits.md).
+
+| Function | Who | What |
+| --- | --- | --- |
+| `set_anchor(anchor, allowed)` | admin | Allow or remove an anchor. Emits `anchor_set`. |
+| `is_anchor(anchor) -> bool` | anyone | Whether the address is an allowed anchor. |
+| `open_anchor_deposit(anchor, circle_id, member, deposit_ref, timeout_secs)` | the anchor | Record that `member` is paying one contribution through this anchor. `deposit_ref` is the anchor's unique reference (for example the SHA-256 of its SEP-24 transaction id); `timeout_secs` is 60 to 604,800. Holds and moves nothing. Emits `anchor_open`. |
+| `confirm_anchor_deposit(anchor, deposit_ref)` | the same anchor | The fiat completed: pull one `contribution` from the anchor and credit the member, as `contribute_for` does with the anchor as sponsor. Emits `anchor_conf`, `contrib` and `contrib_for`. |
+| `expire_anchor_deposit(deposit_ref)` | anyone | Close a pending deposit whose timeout has passed. Nothing to refund. Emits `anchor_exp`. |
+| `get_anchor_deposit(deposit_ref) -> AnchorDeposit` | anyone | `{ anchor, circle_id, member, amount, opened_at, expires_at, status }`, where `status` is `Pending`, `Confirmed` or `Expired`. |
+
+Errors: `NotAnchor` (31), `AnchorDepositExists` (32), `AnchorDepositNotFound` (33),
+`AnchorDepositClosed` (34), `AnchorDepositExpired` (35), `AnchorDepositNotExpired` (36),
+plus `BadParams` for a timeout out of range and the usual circle and member errors.
+A deposit may be confirmed up to and including the second `expires_at`.
+
 ### `expected_contribution(circle_id, member) -> Option<(Address, i128)>` (#342)
 
 View: the token and amount a transfer must carry to be credited to `member`

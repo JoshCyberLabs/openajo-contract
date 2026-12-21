@@ -47,6 +47,14 @@ here without a version bump.
 
 ### Added
 
+- **Interface change (new functions, errors, events and storage).** `circle`: anchor deposits
+  for fiat on-ramps through SEP-24/SEP-31 anchors (#341): `set_anchor`, `is_anchor`,
+  `open_anchor_deposit`, `confirm_anchor_deposit`, `expire_anchor_deposit` and
+  `get_anchor_deposit`. The admin allows anchors; an anchor opens a pending deposit
+  with a timeout, and confirming it pulls one contribution from the anchor and credits
+  the member. Nothing is held while pending, so a timeout needs no refund. New errors
+  31 to 36 and events `anchor_set`, `anchor_open`, `anchor_conf`, `anchor_exp`. See
+  [Anchor deposits](docs/design/anchor-deposits.md).
 - **Interface change (new function, errors and event).** `circle`: `receive_transfer`
   and the view `expected_contribution` (#342). `receive_transfer` is the call a wallet,
   router or token wrapper makes instead of a bare `transfer`: it pulls exactly one

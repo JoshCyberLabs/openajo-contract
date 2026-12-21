@@ -32,7 +32,10 @@ jobs:
       # 15 % headroom so a real regression still fails the step.
       # Raised again for the #38-#41 features (invite allow-list,
       # max_defaults gate, contribute_for, prepay): circle 57174.
-      CIRCLE_WASM_BUDGET: "65536"
+      # Raised again for anchor deposits and `receive_transfer` (#341, #342) and
+      # the checked arithmetic of #344: circle 76313 (it was 65400 on `main`,
+      # 136 bytes under the previous budget). Reputation, at 17650, stays.
+      CIRCLE_WASM_BUDGET: "87552"
       # Weighted outcomes and token staking (#351, #352) measured 16162
       # bytes with stellar contract build. Keep about 15% headroom.
       REPUTATION_WASM_BUDGET: "18688"

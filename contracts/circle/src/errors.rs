@@ -76,12 +76,25 @@ pub enum Error {
     /// `receive_transfer` was given an amount other than the circle's
     /// contribution (#342).
     WrongAmount = 30,
+    /// An anchor deposit call from an address that is not an allow-listed
+    /// anchor, or from a different anchor than the one that opened the deposit (#341).
+    NotAnchor = 31,
+    /// `open_anchor_deposit` with a reference that is already in use (#341).
+    AnchorDepositExists = 32,
+    /// No anchor deposit with this reference (#341).
+    AnchorDepositNotFound = 33,
+    /// The anchor deposit is no longer pending: already confirmed or expired (#341).
+    AnchorDepositClosed = 34,
+    /// `confirm_anchor_deposit` after the deposit's timeout (#341).
+    AnchorDepositExpired = 35,
+    /// `expire_anchor_deposit` before the deposit's timeout has passed (#341).
+    AnchorDepositNotExpired = 36,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here,
     /// so this is the list the code table and the SDK are checked against.
-    pub const ALL: [Error; 30] = [
+    pub const ALL: [Error; 36] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotFound,
@@ -112,6 +125,12 @@ impl Error {
         Error::Overflow,
         Error::WrongToken,
         Error::WrongAmount,
+        Error::NotAnchor,
+        Error::AnchorDepositExists,
+        Error::AnchorDepositNotFound,
+        Error::AnchorDepositClosed,
+        Error::AnchorDepositExpired,
+        Error::AnchorDepositNotExpired,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -158,6 +177,12 @@ impl Error {
             Error::Overflow => "an amount or time would overflow",
             Error::WrongToken => "the token is not the circle's token",
             Error::WrongAmount => "the amount is not the circle's contribution",
+            Error::NotAnchor => "the caller is not the anchor for this deposit",
+            Error::AnchorDepositExists => "an anchor deposit with this reference already exists",
+            Error::AnchorDepositNotFound => "no anchor deposit with this reference",
+            Error::AnchorDepositClosed => "the anchor deposit is no longer pending",
+            Error::AnchorDepositExpired => "the anchor deposit has timed out",
+            Error::AnchorDepositNotExpired => "the anchor deposit has not timed out yet",
         }
     }
 }

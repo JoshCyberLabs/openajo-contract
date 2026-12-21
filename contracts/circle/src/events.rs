@@ -6,7 +6,7 @@
 //! `single-value` data format, so field order is the wire order. See
 //! `docs/reference/events.md`; `test_events.rs` pins every shape.
 
-use soroban_sdk::{contractevent, Address, Env, Vec};
+use soroban_sdk::{contractevent, Address, BytesN, Env, Vec};
 
 #[contractevent(topics = ["circle", "init"], data_format = "vec")]
 pub struct CircleInit {
@@ -56,6 +56,38 @@ pub struct CircleReceived {
     pub from: Address,
     pub member: Address,
     pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "anchor_set"], data_format = "vec")]
+pub struct CircleAnchorSet {
+    pub anchor: Address,
+    pub allowed: bool,
+}
+
+#[contractevent(topics = ["circle", "anchor_open"], data_format = "vec")]
+pub struct CircleAnchorOpen {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
+    pub expires_at: u64,
+}
+
+#[contractevent(topics = ["circle", "anchor_conf"], data_format = "vec")]
+pub struct CircleAnchorConfirmed {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["circle", "anchor_exp"], data_format = "vec")]
+pub struct CircleAnchorExpired {
+    pub id: u32,
+    pub anchor: Address,
+    pub member: Address,
+    pub deposit_ref: BytesN<32>,
 }
 
 #[contractevent(topics = ["circle", "start"], data_format = "single-value")]
@@ -439,6 +471,71 @@ pub fn keeper_reward(env: &Env, id: u32, keeper: &Address, amount: i128) {
 
 pub fn order_set(env: &Env, id: u32) {
     CircleOrderSet { id }.publish(env);
+}
+
+/// Emitted when the admin allows or removes an anchor (#341).
+pub fn anchor_set(env: &Env, anchor: &Address, allowed: bool) {
+    CircleAnchorSet {
+        anchor: anchor.clone(),
+        allowed,
+    }
+    .publish(env);
+}
+
+/// Emitted when an anchor opens a pending deposit for a member (#341).
+pub fn anchor_open(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+    expires_at: u64,
+) {
+    CircleAnchorOpen {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+        expires_at,
+    }
+    .publish(env);
+}
+
+/// Emitted when an anchor confirms a deposit and the member is credited (#341).
+/// The usual `contrib` and `contrib_for` events are emitted too.
+pub fn anchor_confirmed(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+    amount: i128,
+) {
+    CircleAnchorConfirmed {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+        amount,
+    }
+    .publish(env);
+}
+
+/// Emitted when a pending anchor deposit is expired after its timeout (#341).
+pub fn anchor_expired(
+    env: &Env,
+    id: u32,
+    anchor: &Address,
+    member: &Address,
+    deposit_ref: &BytesN<32>,
+) {
+    CircleAnchorExpired {
+        id,
+        anchor: anchor.clone(),
+        member: member.clone(),
+        deposit_ref: deposit_ref.clone(),
+    }
+    .publish(env);
 }
 
 /// Emitted when the admin adds (`allowed = true`) or removes

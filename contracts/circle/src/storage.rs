@@ -1,6 +1,6 @@
 //! Storage keys and helpers for the circle contract.
 
-use soroban_sdk::{contracttype, Address, Env, Vec};
+use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
 use ttl_helpers::{extend_persistent, TTL_EXTEND};
 
 use crate::errors::{fail, Error};
@@ -45,6 +45,11 @@ pub enum DataKey {
     /// bool: set while the admin has paused new funds entering (#34).
     /// Instance storage.
     Paused,
+    /// bool marker: this address is an anchor the admin trusts to open and
+    /// confirm deposits (#341) — persistent storage.
+    Anchor(Address),
+    /// AnchorDeposit by the anchor's own reference (#341) — persistent storage.
+    AnchorDeposit(BytesN<32>),
 }
 
 /// Read the global config from instance storage.

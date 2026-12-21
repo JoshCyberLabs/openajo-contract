@@ -87,7 +87,10 @@ use soroban_sdk::{
 };
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
-use types::{Circle, CircleParams, CircleStatus, GlobalConfig, MemberState, ReputationRecord};
+use types::{
+    AnchorDeposit, AnchorDepositStatus, Circle, CircleParams, CircleStatus, GlobalConfig,
+    MemberState, ReputationRecord,
+};
 
 /// Maximum number of circles returned by `get_circles` per call.
 pub const MAX_PAGE_SIZE: u32 = 50;
@@ -118,6 +121,10 @@ pub const MAX_FEE_BPS: u32 = 1_000;
 /// reverts with `BadParams` above this bound — analogous to
 /// [`MAX_FEE_BPS`] for the protocol fee.
 pub const MAX_KEEPER_REWARD_BPS: u32 = 500;
+
+/// Shortest and longest an anchor may give a deposit to complete (#341).
+pub const MIN_ANCHOR_TIMEOUT_SECS: u64 = 60;
+pub const MAX_ANCHOR_TIMEOUT_SECS: u64 = 604_800;
 
 /// Maximum UTF-8 byte lengths for circle metadata.
 pub const MAX_CIRCLE_NAME_BYTES: u32 = 64;
@@ -661,6 +668,196 @@ impl CircleContract {
             on_behalf,
         );
         events::received(&env, circle_id, &token, &from, &credited, amount);
+    }
+
+    // ---- Anchor deposits (#341) -------------------------------------------
+
+    /// Admin only: allow (`allowed = true`) or remove an anchor, an address the
+    /// admin trusts to open and confirm deposits on behalf of members who pay
+    /// in fiat through a SEP-24 or SEP-31 anchor. Idempotent. Requires
+    /// `config.admin` auth; emits `anchor_set`.
+    pub fn set_anchor(env: Env, anchor: Address, allowed: bool) {
+        let config = storage::read_config(&env);
+        config.admin.require_auth();
+        let key = DataKey::Anchor(anchor.clone());
+        if allowed {
+            env.storage().persistent().set(&key, &true);
+            extend_persistent(&env, &key);
+        } else {
+            env.storage().persistent().remove(&key);
+        }
+        extend_instance(&env);
+        events::anchor_set(&env, &anchor, allowed);
+    }
+
+    /// Anyone: whether `anchor` is currently an allowed anchor.
+    pub fn is_anchor(env: Env, anchor: Address) -> bool {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Anchor(anchor))
+            .unwrap_or(false)
+    }
+
+    /// Anchor only: announce that `member` of an `Active` circle is paying one
+    /// contribution in fiat through this anchor, and that the anchor will fund
+    /// it on-chain when that completes (#341).
+    ///
+    /// `deposit_ref` is the anchor's own unique reference for the transaction
+    /// (for example the SHA-256 of its SEP-24 transaction id). `timeout_secs`
+    /// says how long the anchor has to confirm, between
+    /// [`MIN_ANCHOR_TIMEOUT_SECS`] and [`MAX_ANCHOR_TIMEOUT_SECS`].
+    ///
+    /// Nothing moves and nothing is held: the contract only records the
+    /// promise. Requires `anchor` auth, and that `anchor` is allowed
+    /// (`NotAnchor`); `AnchorDepositExists` if the reference is taken; the
+    /// circle and member checks of `contribute` apply. Emits `anchor_open`.
+    pub fn open_anchor_deposit(
+        env: Env,
+        anchor: Address,
+        circle_id: u32,
+        member: Address,
+        deposit_ref: BytesN<32>,
+        timeout_secs: u64,
+    ) {
+        anchor.require_auth();
+        require_not_paused(&env);
+        require_anchor(&env, &anchor, circle_id);
+        if !(MIN_ANCHOR_TIMEOUT_SECS..=MAX_ANCHOR_TIMEOUT_SECS).contains(&timeout_secs) {
+            fail(
+                &env,
+                Error::BadParams,
+                "open_anchor_deposit",
+                Some(circle_id),
+                Some(&member),
+            );
+        }
+        let key = DataKey::AnchorDeposit(deposit_ref.clone());
+        if env.storage().persistent().has(&key) {
+            fail(
+                &env,
+                Error::AnchorDepositExists,
+                "open_anchor_deposit",
+                Some(circle_id),
+                Some(&member),
+            );
+        }
+        let circle = storage::read_circle(&env, circle_id);
+        validation::validate_circle_active(&circle, circle_id, &env);
+        let state = storage::read_member(&env, circle_id, &member);
+        validation::validate_active_member(&state, circle_id, &member, &env);
+
+        let opened_at = env.ledger().timestamp();
+        let expires_at = opened_at.saturating_add(timeout_secs);
+        env.storage().persistent().set(
+            &key,
+            &AnchorDeposit {
+                anchor: anchor.clone(),
+                circle_id,
+                member: member.clone(),
+                amount: circle.contribution,
+                opened_at,
+                expires_at,
+                status: AnchorDepositStatus::Pending,
+            },
+        );
+        extend_persistent(&env, &key);
+        extend_instance(&env);
+        events::anchor_open(&env, circle_id, &anchor, &member, &deposit_ref, expires_at);
+    }
+
+    /// Anchor only: the fiat deposit completed, so fund the contribution
+    /// (#341). Pulls one `contribution` of the circle's token from `anchor`
+    /// and credits the member named when the deposit was opened, exactly as
+    /// `contribute_for` does with `anchor` as the sponsor, so every check
+    /// `contribute` makes applies at this moment (including `AlreadyPaid`
+    /// if the member paid another way while the deposit was pending).
+    ///
+    /// Only the anchor that opened the deposit may confirm it (`NotAnchor`),
+    /// only while it is pending (`AnchorDepositClosed`) and only until its
+    /// timeout (`AnchorDepositExpired`). Emits `anchor_conf` plus the usual
+    /// `contrib` and `contrib_for`. Requires `anchor` auth.
+    pub fn confirm_anchor_deposit(env: Env, anchor: Address, deposit_ref: BytesN<32>) {
+        // `anchor`'s authorisation is required by `contribute_inner`, which
+        // takes it as the payer. Requiring it here too would be rejected as a
+        // duplicate in the same call. The status change below is atomic with
+        // that transfer, so a caller who cannot authorise confirms nothing.
+        let key = DataKey::AnchorDeposit(deposit_ref.clone());
+        let mut deposit = read_anchor_deposit(&env, &deposit_ref);
+        if deposit.anchor != anchor || !Self::is_anchor(env.clone(), anchor.clone()) {
+            fail(
+                &env,
+                Error::NotAnchor,
+                "confirm_anchor_deposit",
+                Some(deposit.circle_id),
+                Some(&anchor),
+            );
+        }
+        require_pending(&env, &deposit, "confirm_anchor_deposit");
+        if env.ledger().timestamp() > deposit.expires_at {
+            fail(
+                &env,
+                Error::AnchorDepositExpired,
+                "confirm_anchor_deposit",
+                Some(deposit.circle_id),
+                Some(&deposit.member),
+            );
+        }
+        // Effects before the transfer; a failed transfer rolls this back.
+        deposit.status = AnchorDepositStatus::Confirmed;
+        env.storage().persistent().set(&key, &deposit);
+        extend_persistent(&env, &key);
+        contribute_inner(
+            env.clone(),
+            deposit.circle_id,
+            anchor.clone(),
+            deposit.member.clone(),
+            true,
+        );
+        events::anchor_confirmed(
+            &env,
+            deposit.circle_id,
+            &anchor,
+            &deposit.member,
+            &deposit_ref,
+            deposit.amount,
+        );
+    }
+
+    /// Anyone: close a pending anchor deposit whose timeout has passed (#341),
+    /// so it can no longer be confirmed and shows as `Expired`. Nothing is
+    /// refunded because nothing was held. `AnchorDepositNotExpired` before the
+    /// timeout, `AnchorDepositClosed` if it is already confirmed or expired.
+    /// Emits `anchor_exp`. No auth.
+    pub fn expire_anchor_deposit(env: Env, deposit_ref: BytesN<32>) {
+        let key = DataKey::AnchorDeposit(deposit_ref.clone());
+        let mut deposit = read_anchor_deposit(&env, &deposit_ref);
+        require_pending(&env, &deposit, "expire_anchor_deposit");
+        if env.ledger().timestamp() <= deposit.expires_at {
+            fail(
+                &env,
+                Error::AnchorDepositNotExpired,
+                "expire_anchor_deposit",
+                Some(deposit.circle_id),
+                Some(&deposit.member),
+            );
+        }
+        deposit.status = AnchorDepositStatus::Expired;
+        env.storage().persistent().set(&key, &deposit);
+        extend_persistent(&env, &key);
+        extend_instance(&env);
+        events::anchor_expired(
+            &env,
+            deposit.circle_id,
+            &deposit.anchor,
+            &deposit.member,
+            &deposit_ref,
+        );
+    }
+
+    /// Anyone: an anchor deposit by its reference (#341). `AnchorDepositNotFound`
+    /// if there is none (or its record has since been archived).
+    pub fn get_anchor_deposit(env: Env, deposit_ref: BytesN<32>) -> AnchorDeposit {
+        read_anchor_deposit(&env, &deposit_ref)
     }
 
     /// Anyone: what a transfer must carry to be credited to `member` of
@@ -1246,6 +1443,50 @@ impl CircleContract {
     }
 }
 
+fn read_anchor_deposit(env: &Env, deposit_ref: &BytesN<32>) -> AnchorDeposit {
+    env.storage()
+        .persistent()
+        .get(&DataKey::AnchorDeposit(deposit_ref.clone()))
+        .unwrap_or_else(|| {
+            fail(
+                env,
+                Error::AnchorDepositNotFound,
+                "read_anchor_deposit",
+                None,
+                None,
+            )
+        })
+}
+
+fn require_pending(env: &Env, deposit: &AnchorDeposit, site: &'static str) {
+    if deposit.status != AnchorDepositStatus::Pending {
+        fail(
+            env,
+            Error::AnchorDepositClosed,
+            site,
+            Some(deposit.circle_id),
+            Some(&deposit.member),
+        );
+    }
+}
+
+fn require_anchor(env: &Env, anchor: &Address, circle_id: u32) {
+    let allowed: bool = env
+        .storage()
+        .persistent()
+        .get(&DataKey::Anchor(anchor.clone()))
+        .unwrap_or(false);
+    if !allowed {
+        fail(
+            env,
+            Error::NotAnchor,
+            "require_anchor",
+            Some(circle_id),
+            Some(anchor),
+        );
+    }
+}
+
 fn require_not_paused(env: &Env) {
     if env
         .storage()
@@ -1699,3 +1940,6 @@ mod test_issue_344;
 
 #[cfg(test)]
 mod test_issue_342;
+
+#[cfg(test)]
+mod test_issue_341;

@@ -67,6 +67,12 @@ a published code breaks every consumer (see below).
 | 28 | `Overflow` | An amount or time computed from caller-supplied values would not fit its type: `prepay_contribution` with `contribution * cycles` too large, or a circle whose `size * period_secs` overflows a timestamp (#344) |
 | 29 | `WrongToken` | `receive_transfer` was given a token other than the circle's token (#342) |
 | 30 | `WrongAmount` | `receive_transfer` was given an amount other than the circle's contribution (#342) |
+| 31 | `NotAnchor` | An anchor-deposit call from an address that is not an allowed anchor, or from a different anchor than the one that opened the deposit (#341) |
+| 32 | `AnchorDepositExists` | `open_anchor_deposit` with a reference that is already in use (#341) |
+| 33 | `AnchorDepositNotFound` | No anchor deposit has this reference (#341) |
+| 34 | `AnchorDepositClosed` | The anchor deposit is no longer pending: it was already confirmed or expired (#341) |
+| 35 | `AnchorDepositExpired` | `confirm_anchor_deposit` after the deposit's timeout (#341) |
+| 36 | `AnchorDepositNotExpired` | `expire_anchor_deposit` before the deposit's timeout has passed (#341) |
 
 ## `reputation`
 
