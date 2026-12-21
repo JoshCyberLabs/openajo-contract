@@ -34,6 +34,13 @@ here without a version bump.
 
 ### Added
 
+- `circle` and `reputation`: every error now has a stable code lookup
+  (`Error::from_code`, `Error::code`) and a human-readable `Error::message`, with
+  `Error::ALL` listing the variants (#343). Tests fail if two errors share a code,
+  a variant is missing from `ALL`, or `docs/reference/errors.md` stops matching the
+  enums. No code changed, so no version bump. The error reference is now complete
+  (it listed 20 of 27 `circle` codes and 4 of 11 `reputation` codes) and says that the two
+  contracts number their errors independently.
 - Reputation 0.4.1 adds configurable recency weights and optional token staking
   with proportional slashing. Circle shares the version and keeps its existing
   reputation reader. See the [scoring rules](docs/design/reputation.md).

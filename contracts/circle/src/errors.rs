@@ -68,3 +68,166 @@ pub enum Error {
     /// has passed; the circle can only be left, cancelled or expired (#35).
     JoinClosed = 27,
 }
+
+impl Error {
+    /// Every variant, in code order. A test fails if a variant is missing here,
+    /// so this is the list the code table and the SDK are checked against.
+    pub const ALL: [Error; 27] = [
+        Error::NotInitialized,
+        Error::AlreadyInitialized,
+        Error::NotFound,
+        Error::BadStatus,
+        Error::AlreadyMember,
+        Error::NotMember,
+        Error::CircleFull,
+        Error::AlreadyPaid,
+        Error::Defaulted,
+        Error::NotDue,
+        Error::IsCreator,
+        Error::BadParams,
+        Error::NotCreator,
+        Error::OpenCircleCapExceeded,
+        Error::NotStarted,
+        Error::CannotSwap,
+        Error::FeeTooHigh,
+        Error::BadOrder,
+        Error::Exited,
+        Error::Reentrant,
+        Error::ScoreTooLow,
+        Error::TokenNotAllowed,
+        Error::Unauthorized,
+        Error::NotInvited,
+        Error::TooManyDefaults,
+        Error::Paused,
+        Error::JoinClosed,
+    ];
+
+    /// The numeric code a failed call reports as `Error(Contract, #code)`.
+    pub const fn code(self) -> u32 {
+        self as u32
+    }
+
+    /// The error with this code, if there is one.
+    pub fn from_code(code: u32) -> Option<Error> {
+        Self::ALL.into_iter().find(|e| e.code() == code)
+    }
+
+    /// A short, human-readable explanation, for logs, monitoring and SDKs.
+    /// Branch on the code, not on this text: the wording may improve.
+    pub const fn message(self) -> &'static str {
+        match self {
+            Error::NotInitialized => "the contract has not been initialized",
+            Error::AlreadyInitialized => "the contract is already initialized",
+            Error::NotFound => "no circle with this id",
+            Error::BadStatus => "the circle is not in the right state for this action",
+            Error::AlreadyMember => "the address is already a member of this circle",
+            Error::NotMember => "the address is not a member of this circle",
+            Error::CircleFull => "the circle already has all of its members",
+            Error::AlreadyPaid => "the member has already paid this cycle",
+            Error::Defaulted => "the member has defaulted",
+            Error::NotDue => "the cycle is not yet due for settlement",
+            Error::IsCreator => "the creator cannot do this; cancel the circle instead",
+            Error::BadParams => "a parameter is invalid",
+            Error::NotCreator => "only the circle's creator can do this",
+            Error::OpenCircleCapExceeded => "the creator has too many open circles",
+            Error::NotStarted => "the circle has not started yet",
+            Error::CannotSwap => "these members cannot swap positions",
+            Error::FeeTooHigh => "the fee is above the maximum",
+            Error::BadOrder => "the payout order must list every member exactly once",
+            Error::Exited => "the member was exited after too many misses",
+            Error::Reentrant => "settlement was re-entered",
+            Error::ScoreTooLow => "the reputation score is below the circle's minimum",
+            Error::TokenNotAllowed => "this token is not on the allow-list",
+            Error::Unauthorized => "a missing or incorrect invite code",
+            Error::NotInvited => "the address has not been invited",
+            Error::TooManyDefaults => "the address has too many recorded defaults",
+            Error::Paused => "the contract is paused",
+            Error::JoinClosed => "the join deadline has passed",
+        }
+    }
+}
+
+/// Parses the `| code | `Name` | ... |` rows under the `## `<contract>`` heading of
+/// docs/reference/errors.md.
+#[cfg(test)]
+pub(crate) fn documented_codes(
+    docs: &str,
+    contract: &str,
+) -> std::collections::BTreeSet<(u32, std::string::String)> {
+    let heading = std::format!("## `{contract}`");
+    let mut in_section = false;
+    let mut rows = std::collections::BTreeSet::new();
+    for line in docs.lines() {
+        if line.starts_with("## ") {
+            in_section = line.trim() == heading;
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let cells: std::vec::Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() > 3 {
+            if let Ok(code) = cells[1].parse::<u32>() {
+                rows.insert((code, cells[2].trim_matches('`').into()));
+            }
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+    use std::collections::BTreeSet;
+    use std::{format, string::String};
+
+    #[test]
+    fn every_error_has_a_unique_code() {
+        let codes: BTreeSet<u32> = Error::ALL.iter().map(|e| e.code()).collect();
+        assert_eq!(codes.len(), Error::ALL.len(), "two errors share a code");
+        assert!(!codes.contains(&0), "0 is not a valid contract error code");
+    }
+
+    #[test]
+    fn all_lists_every_variant() {
+        // `#[contracterror]` can turn any code back into its variant, so this
+        // finds a variant that exists but is missing from `ALL`.
+        for code in 0..=255u32 {
+            let decoded = Error::try_from(soroban_sdk::Error::from_contract_error(code)).ok();
+            assert_eq!(
+                decoded,
+                Error::from_code(code),
+                "code {code}: the enum and `Error::ALL` disagree"
+            );
+        }
+    }
+
+    #[test]
+    fn every_error_has_a_distinct_message() {
+        let messages: BTreeSet<&str> = Error::ALL.iter().map(|e| e.message()).collect();
+        assert_eq!(messages.len(), Error::ALL.len());
+        assert!(Error::ALL.iter().all(|e| e.message().len() > 10));
+    }
+
+    #[test]
+    fn codes_round_trip() {
+        for e in Error::ALL {
+            assert_eq!(Error::from_code(e.code()), Some(e));
+        }
+        assert_eq!(Error::from_code(0), None);
+        assert_eq!(Error::from_code(9_999), None);
+    }
+
+    /// The table in docs/reference/errors.md is what SDKs and integrators
+    /// read, so it must list exactly the codes and names the contract has.
+    #[test]
+    fn the_documented_table_matches_the_enum() {
+        let docs = include_str!("../../../docs/reference/errors.md");
+        let table = crate::errors::documented_codes(docs, "circle");
+        let actual: BTreeSet<(u32, String)> = Error::ALL
+            .iter()
+            .map(|e| (e.code(), format!("{e:?}")))
+            .collect();
+        assert_eq!(table, actual, "docs/reference/errors.md is out of date");
+    }
+}

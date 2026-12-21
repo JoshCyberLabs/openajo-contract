@@ -11,6 +11,9 @@
 //! retained by the network, not deleted: a client restores the `RepV2(member)`
 //! ledger entry before reading. See `docs/design/reputation.md`.
 
+#[cfg(test)]
+extern crate std;
+
 mod errors;
 mod events;
 mod types;
