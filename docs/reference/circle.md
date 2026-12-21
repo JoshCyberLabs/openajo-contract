@@ -205,6 +205,38 @@ exited member is still rejected and an already-paid member reverts
 addresses. Auto-settle triggers exactly as in `contribute`, with `payer`
 as keeper. Requires `payer` auth only.
 
+### `receive_transfer(token, from, amount, circle_id, member?)` (#342)
+
+The entry point for an incoming token transfer: what a wallet, router or token
+wrapper calls *instead of* a bare `transfer` to the circle, so the contract can
+match the transfer to a circle and a member and credit it in one step.
+
+SEP-41 tokens never call the recipient of a transfer, so a contract cannot react
+to a plain `transfer`, and it must not take a caller's word that one happened.
+This call therefore does not observe a transfer, it performs it: the contract pulls
+`amount` of `token` from `from` (who authorises exactly this call) and credits
+`member`, who defaults to `from`. Nothing is credited that did not arrive.
+
+An unexpected transfer is rejected and moves nothing:
+
+| Case | Error |
+| --- | --- |
+| `token` is not the circle's token | `WrongToken` (29) |
+| `amount` is not exactly one `contribution` | `WrongAmount` (30) |
+| no such circle / not `Active` / not a member / defaulted / exited / already paid / paused | the same errors `contribute` raises |
+
+Emits `contrib` for the credited member (and `contrib_for` when `member`
+differs from `from`) plus `received` with the token and amount. Requires `from`
+auth. Tokens sent to the circle's address with a bare `transfer` are **not**
+observed and **not** credited.
+
+### `expected_contribution(circle_id, member) -> Option<(Address, i128)>` (#342)
+
+View: the token and amount a transfer must carry to be credited to `member`
+right now, or `None` when the circle is not `Active`, the address is not an
+active member, or the member has already paid this cycle. Call it before
+`receive_transfer` to build the transfer.
+
 ### `prepay_contribution(circle_id, member, cycles)` (#41)
 
 Escrows contributions for several cycles at once. `cycles` counts from the

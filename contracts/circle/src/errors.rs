@@ -71,12 +71,17 @@ pub enum Error {
     /// fit its type, for example `contribution * cycles` in
     /// `prepay_contribution`, or a cycle deadline for an enormous period.
     Overflow = 28,
+    /// `receive_transfer` was given a token other than the circle's (#342).
+    WrongToken = 29,
+    /// `receive_transfer` was given an amount other than the circle's
+    /// contribution (#342).
+    WrongAmount = 30,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here,
     /// so this is the list the code table and the SDK are checked against.
-    pub const ALL: [Error; 28] = [
+    pub const ALL: [Error; 30] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotFound,
@@ -105,6 +110,8 @@ impl Error {
         Error::Paused,
         Error::JoinClosed,
         Error::Overflow,
+        Error::WrongToken,
+        Error::WrongAmount,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -149,6 +156,8 @@ impl Error {
             Error::Paused => "the contract is paused",
             Error::JoinClosed => "the join deadline has passed",
             Error::Overflow => "an amount or time would overflow",
+            Error::WrongToken => "the token is not the circle's token",
+            Error::WrongAmount => "the amount is not the circle's contribution",
         }
     }
 }

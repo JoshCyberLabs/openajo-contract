@@ -40,6 +40,7 @@ Topic namespace: `circle`.
 | `contrib` | `(id: u32, member: Address, cycle: u32)` | A member contributes (also emitted for the credited member of a `contribute_for`) |
 | `invite` | `(id: u32, creator: Address, member: Address)` | The creator invites an address to an invite-only circle (#38) |
 | `contrib_for` | `(id: u32, payer: Address, member: Address, cycle: u32)` | A sponsor paid a member's contribution via `contribute_for` (#40) |
+| `received` | `(id: u32, token: Address, from: Address, member: Address, amount: i128)` | `receive_transfer` matched an incoming transfer to a circle and credited it; `contrib` is emitted too (#342) |
 | `prepaid` | `(id: u32, member: Address, cycles: u32, amount: i128)` | A member prepaid contributions for `cycles` cycles, escrowing `amount` (#41) |
 | `prepaid_refunded` | `(id: u32, member: Address, amount: i128)` | Unused prepaid cycles were refunded because the circle completed early (#41) |
 | `slash` | `(id: u32, member: Address, amount: i128)` | A deposit is slashed to cover a miss |

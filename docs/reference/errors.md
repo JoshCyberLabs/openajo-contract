@@ -65,6 +65,8 @@ a published code breaks every consumer (see below).
 | 26 | `Paused` | Creating, joining, contributing or prepaying while the admin has the contract paused (#34) |
 | 27 | `JoinClosed` | `join` after the circle's `join_deadline` (#35) |
 | 28 | `Overflow` | An amount or time computed from caller-supplied values would not fit its type: `prepay_contribution` with `contribution * cycles` too large, or a circle whose `size * period_secs` overflows a timestamp (#344) |
+| 29 | `WrongToken` | `receive_transfer` was given a token other than the circle's token (#342) |
+| 30 | `WrongAmount` | `receive_transfer` was given an amount other than the circle's contribution (#342) |
 
 ## `reputation`
 

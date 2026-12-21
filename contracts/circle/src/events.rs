@@ -49,6 +49,15 @@ pub struct CircleCreatorTransferred {
     pub to: Address,
 }
 
+#[contractevent(topics = ["circle", "received"], data_format = "vec")]
+pub struct CircleReceived {
+    pub id: u32,
+    pub token: Address,
+    pub from: Address,
+    pub member: Address,
+    pub amount: i128,
+}
+
 #[contractevent(topics = ["circle", "start"], data_format = "single-value")]
 pub struct CircleStart {
     pub id: u32,
@@ -290,6 +299,28 @@ pub fn contrib_for(env: &Env, id: u32, payer: &Address, member: &Address, cycle:
         payer: payer.clone(),
         member: member.clone(),
         cycle,
+    }
+    .publish(env);
+}
+
+/// Emitted by `receive_transfer` (#342) once an incoming transfer has been
+/// matched to a circle and credited. The plain `contrib` event is emitted too,
+/// so existing consumers are unaffected; this one adds the token and amount the
+/// transfer carried.
+pub fn received(
+    env: &Env,
+    id: u32,
+    token: &Address,
+    from: &Address,
+    member: &Address,
+    amount: i128,
+) {
+    CircleReceived {
+        id,
+        token: token.clone(),
+        from: from.clone(),
+        member: member.clone(),
+        amount,
     }
     .publish(env);
 }

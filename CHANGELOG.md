@@ -47,6 +47,14 @@ here without a version bump.
 
 ### Added
 
+- **Interface change (new function, errors and event).** `circle`: `receive_transfer`
+  and the view `expected_contribution` (#342). `receive_transfer` is the call a wallet,
+  router or token wrapper makes instead of a bare `transfer`: it pulls exactly one
+  `contribution` of the circle's token from the sender, credits the named member
+  (default: the sender), and emits `contrib` plus a new `received` event. SEP-41
+  tokens never call a recipient, so the contract performs the transfer rather than
+  trusting a claim that one happened, and rejects the wrong token (`WrongToken`, 29)
+  or amount (`WrongAmount`, 30). Bare transfers to the circle are still not observed.
 - `circle` and `reputation`: every error now has a stable code lookup
   (`Error::from_code`, `Error::code`) and a human-readable `Error::message`, with
   `Error::ALL` listing the variants (#343). Tests fail if two errors share a code,

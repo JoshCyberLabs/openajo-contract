@@ -601,6 +601,96 @@ impl CircleContract {
         contribute_inner(env, circle_id, payer, member, true);
     }
 
+    /// The entry point for an incoming token transfer (#342): the call a
+    /// wallet, router or token wrapper makes *instead of* a bare `transfer`
+    /// to the circle, so the contract can match the transfer to a circle and a
+    /// member and credit it in one step.
+    ///
+    /// SEP-41 tokens never call the recipient of a transfer, so a contract
+    /// cannot react to a plain `transfer` and must not take a caller's word
+    /// that one happened. This function therefore does not *observe* a
+    /// transfer, it *performs* it: it pulls `amount` of `token` from `from`
+    /// (who authorizes exactly this call) and credits `member`, who defaults
+    /// to `from`. Nothing is credited that did not arrive.
+    ///
+    /// A transfer that is not exactly what the circle expects is rejected, and
+    /// moves nothing: `WrongToken` for a token other than the circle's,
+    /// `WrongAmount` for any amount other than one `contribution`, and every
+    /// check `contribute` makes (`NotFound`, `BadStatus`, `NotMember`,
+    /// `Defaulted`, `Exited`, `AlreadyPaid`, `Paused`) for the circle and the
+    /// member. Tokens sent to the circle's address with a bare `transfer` are
+    /// not observed and not credited.
+    ///
+    /// Emits `contrib` (and `contrib_for` when `member` differs from `from`)
+    /// as usual, plus `received` with the token and amount. Requires `from`
+    /// auth. Use [`expected_contribution`] to learn what to send.
+    pub fn receive_transfer(
+        env: Env,
+        token: Address,
+        from: Address,
+        amount: i128,
+        circle_id: u32,
+        member: Option<Address>,
+    ) {
+        let circle = storage::read_circle(&env, circle_id);
+        let credited = member.unwrap_or_else(|| from.clone());
+        if token != circle.token {
+            fail(
+                &env,
+                Error::WrongToken,
+                "receive_transfer",
+                Some(circle_id),
+                Some(&from),
+            );
+        }
+        if amount != circle.contribution {
+            fail(
+                &env,
+                Error::WrongAmount,
+                "receive_transfer",
+                Some(circle_id),
+                Some(&from),
+            );
+        }
+        let on_behalf = credited != from;
+        contribute_inner(
+            env.clone(),
+            circle_id,
+            from.clone(),
+            credited.clone(),
+            on_behalf,
+        );
+        events::received(&env, circle_id, &token, &from, &credited, amount);
+    }
+
+    /// Anyone: what a transfer must carry to be credited to `member` of
+    /// circle `circle_id` right now (#342): the circle's token and its
+    /// contribution. `None` if the circle is not `Active`, the address is not
+    /// an active member, or the member has already paid this cycle.
+    pub fn expected_contribution(
+        env: Env,
+        circle_id: u32,
+        member: Address,
+    ) -> Option<(Address, i128)> {
+        let circle: Circle = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Circle(circle_id))?;
+        if circle.status != CircleStatus::Active {
+            return None;
+        }
+        let state: MemberState = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Member(circle_id, member.clone()))?;
+        if !state.is_active()
+            || storage::is_paid_or_prepaid(&env, circle_id, circle.current_cycle, &member, &state)
+        {
+            return None;
+        }
+        Some((circle.token, circle.contribution))
+    }
+
     /// Member only, while Active: escrow contributions for several cycles
     /// up front (#41), so a member who is travelling or paid irregularly
     /// does not have to act inside every cycle window.
@@ -1606,3 +1696,6 @@ mod test_issues_38_39_40_41;
 #[cfg(test)]
 mod test_token_auth;
 mod test_issue_344;
+
+#[cfg(test)]
+mod test_issue_342;

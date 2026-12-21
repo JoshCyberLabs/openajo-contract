@@ -68,6 +68,13 @@ fn every_circle_event_keeps_its_topics_and_data() {
         (7u32, a.clone(), b.clone(), 2u32),
         || events::contrib_for(e, 7, &a, &b, 2),
     );
+    check(
+        e,
+        &id,
+        "received",
+        (7u32, a.clone(), b.clone(), a.clone(), 100i128),
+        || events::received(e, 7, &a, &b, &a, 100),
+    );
     check(e, &id, "prepaid", (7u32, a.clone(), 3u32, 300i128), || {
         events::prepaid(e, 7, &a, 3, 300)
     });
