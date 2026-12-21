@@ -20,6 +20,19 @@ here without a version bump.
 
 ### Fixed
 
+- **Interface change (error codes).** `circle`: new error `Overflow` (code 28), for
+  `prepay_contribution` when `contribution * cycles` does not fit, and for a
+  circle whose `size * period_secs` overflows a timestamp, which `create_circle*`
+  now refuses up front. Both used to be raw arithmetic panics with no error code
+  (#344). Existing codes are unchanged, so this is a patch-level addition:
+  `circle` and `reputation` move to 0.4.2 together.
+- Failures are structured and say where (#344). Every error is raised through
+  `errors::fail`, which logs the function, circle and address involved before
+  failing with the same error code as before; the log is compiled out of the
+  release build. The three `unwrap()`s in production code are gone, and a test fails
+  if an `unwrap`, `expect`, `panic!` or bare `panic_with_error!` returns. New
+  `release-with-logs` build profile; see
+  [Diagnosing a failed call](docs/building/build-and-test.md#diagnosing-a-failed-call).
 - **Interface change (storage layout).** `circle`: `Paid` flags moved from
   temporary to persistent storage, with a TTL derived from the cycle deadline and
   grace period (#17). Before, a flag could expire before a long cycle settled,

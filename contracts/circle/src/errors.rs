@@ -1,4 +1,4 @@
-use soroban_sdk::contracterror;
+use soroban_sdk::{contracterror, log, panic_with_error, Address, Env, Symbol};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -67,12 +67,16 @@ pub enum Error {
     /// Raised by `join` and `join_circle` after the circle's `join_deadline`
     /// has passed; the circle can only be left, cancelled or expired (#35).
     JoinClosed = 27,
+    /// An amount or timestamp computed from caller-supplied values would not
+    /// fit its type, for example `contribution * cycles` in
+    /// `prepay_contribution`, or a cycle deadline for an enormous period.
+    Overflow = 28,
 }
 
 impl Error {
     /// Every variant, in code order. A test fails if a variant is missing here,
     /// so this is the list the code table and the SDK are checked against.
-    pub const ALL: [Error; 27] = [
+    pub const ALL: [Error; 28] = [
         Error::NotInitialized,
         Error::AlreadyInitialized,
         Error::NotFound,
@@ -100,6 +104,7 @@ impl Error {
         Error::TooManyDefaults,
         Error::Paused,
         Error::JoinClosed,
+        Error::Overflow,
     ];
 
     /// The numeric code a failed call reports as `Error(Contract, #code)`.
@@ -143,8 +148,38 @@ impl Error {
             Error::TooManyDefaults => "the address has too many recorded defaults",
             Error::Paused => "the contract is paused",
             Error::JoinClosed => "the join deadline has passed",
+            Error::Overflow => "an amount or time would overflow",
         }
     }
+}
+
+/// Raises `error`, after writing where it happened and for whom to the
+/// diagnostic log.
+///
+/// A Soroban error is only a number, so the number alone cannot say *which*
+/// circle or member a failure was about. This records the function (`site`), the
+/// circle and the address involved, plus the error's message, as a diagnostic
+/// event, and then fails with exactly the same `Error` as before. The log is
+/// compiled out of the release build (it costs no wasm size and changes no
+/// behaviour); build with `--profile release-with-logs`, or run the tests, to
+/// see it. See docs/building/build-and-test.md.
+pub fn fail(
+    env: &Env,
+    error: Error,
+    site: &'static str,
+    circle_id: Option<u32>,
+    member: Option<&Address>,
+) -> ! {
+    log!(
+        env,
+        "contract error: code, message, function, circle_id, member",
+        error.code(),
+        soroban_sdk::String::from_str(env, error.message()),
+        Symbol::new(env, site),
+        circle_id,
+        member.cloned()
+    );
+    panic_with_error!(env, error)
 }
 
 /// Parses the `| code | `Name` | ... |` rows under the `## `<contract>`` heading of

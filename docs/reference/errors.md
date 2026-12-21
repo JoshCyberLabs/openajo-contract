@@ -64,6 +64,7 @@ a published code breaks every consumer (see below).
 | 25 | `TooManyDefaults` | `join` by an address whose recorded defaults exceed the circle's `max_defaults` gate (#39) |
 | 26 | `Paused` | Creating, joining, contributing or prepaying while the admin has the contract paused (#34) |
 | 27 | `JoinClosed` | `join` after the circle's `join_deadline` (#35) |
+| 28 | `Overflow` | An amount or time computed from caller-supplied values would not fit its type: `prepay_contribution` with `contribution * cycles` too large, or a circle whose `size * period_secs` overflows a timestamp (#344) |
 
 ## `reputation`
 

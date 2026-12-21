@@ -81,10 +81,9 @@ mod storage;
 mod types;
 mod validation;
 
-use errors::Error;
+use errors::{fail, Error};
 use soroban_sdk::{
-    contract, contractclient, contractimpl, panic_with_error, token, vec, Address, Bytes, BytesN,
-    Env, String, Vec,
+    contract, contractclient, contractimpl, token, vec, Address, Bytes, BytesN, Env, String, Vec,
 };
 use storage::DataKey;
 use ttl_helpers::{extend_instance, extend_persistent};
@@ -149,7 +148,7 @@ impl CircleContract {
     /// Callable once by anyone; stores admin and the reputation contract.
     pub fn initialize(env: Env, admin: Address, reputation: Address) {
         if env.storage().instance().has(&DataKey::Config) {
-            panic_with_error!(&env, Error::AlreadyInitialized);
+            fail(&env, Error::AlreadyInitialized, "initialize", None, None);
         }
         env.storage().instance().set(
             &DataKey::Config,
@@ -189,7 +188,7 @@ impl CircleContract {
         let mut config: GlobalConfig = storage::read_config(&env);
         config.admin.require_auth();
         if amount < 0 {
-            panic_with_error!(&env, Error::BadParams);
+            fail(&env, Error::BadParams, "set_min_contribution", None, None);
         }
         config.min_contribution = amount;
         env.storage().instance().set(&DataKey::Config, &config);
@@ -207,7 +206,7 @@ impl CircleContract {
         let mut config: GlobalConfig = storage::read_config(&env);
         config.admin.require_auth();
         if fee < 0 {
-            panic_with_error!(&env, Error::BadParams);
+            fail(&env, Error::BadParams, "set_creation_fee", None, None);
         }
         config.creation_fee = fee;
         config.creation_fee_token = Some(token.clone());
@@ -345,8 +344,8 @@ impl CircleContract {
     ) {
         creator.require_auth();
         let mut circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         validation::validate_circle_metadata(&name, &description, &env);
         circle.name = name;
         circle.description = description;
@@ -357,10 +356,16 @@ impl CircleContract {
     pub fn set_invite_code(env: Env, circle_id: u32, creator: Address, hash: BytesN<32>) {
         creator.require_auth();
         let mut circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         if !circle.invite_only {
-            panic_with_error!(&env, Error::BadStatus);
+            fail(
+                &env,
+                Error::BadStatus,
+                "set_invite_code",
+                Some(circle_id),
+                Some(&creator),
+            );
         }
         circle.invite_hash = Some(hash);
         storage::write_circle(&env, circle_id, &circle);
@@ -379,13 +384,19 @@ impl CircleContract {
     pub fn invite(env: Env, circle_id: u32, creator: Address, member: Address) {
         creator.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         if !circle.invite_only {
-            panic_with_error!(&env, Error::BadStatus);
+            fail(
+                &env,
+                Error::BadStatus,
+                "invite",
+                Some(circle_id),
+                Some(&member),
+            );
         }
         let members = storage::read_members(&env, circle_id);
-        validation::validate_not_member(&members, &member, &env);
+        validation::validate_not_member(&members, circle_id, &member, &env);
         storage::write_invite(&env, circle_id, &member);
         events::invite(&env, circle_id, &creator, &member);
     }
@@ -404,13 +415,13 @@ impl CircleContract {
     pub fn leave(env: Env, circle_id: u32, member: Address) {
         member.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         let mut members = storage::read_members(&env, circle_id);
         if member == circle.creator && members.len() == 1 {
             cancel_open_circle(&env, circle_id, circle);
             return;
         }
-        validation::validate_not_creator(&circle, &member, &env);
+        validation::validate_not_creator(&circle, circle_id, &member, &env);
         let state = storage::read_member(&env, circle_id, &member);
 
         if state.deposit_remaining > 0 {
@@ -437,9 +448,9 @@ impl CircleContract {
     pub fn remove_member(env: Env, circle_id: u32, creator: Address, member: Address) {
         creator.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_open(&circle, &env);
-        validation::validate_not_creator(&circle, &member, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
+        validation::validate_not_creator(&circle, circle_id, &member, &env);
         let state = storage::read_member(&env, circle_id, &member);
         let mut members = storage::read_members(&env, circle_id);
 
@@ -466,8 +477,8 @@ impl CircleContract {
     pub fn cancel(env: Env, circle_id: u32, creator: Address) {
         creator.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         cancel_open_circle(&env, circle_id, circle);
     }
 
@@ -480,13 +491,13 @@ impl CircleContract {
     /// `NotDue` while `timestamp <= join_deadline`.
     pub fn expire(env: Env, circle_id: u32) {
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         let deadline = match circle.join_deadline {
             Some(deadline) => deadline,
-            None => panic_with_error!(&env, Error::BadStatus),
+            None => fail(&env, Error::BadStatus, "expire", Some(circle_id), None),
         };
         if env.ledger().timestamp() <= deadline {
-            panic_with_error!(&env, Error::NotDue);
+            fail(&env, Error::NotDue, "expire", Some(circle_id), None);
         }
         events::expire(&env, circle_id);
         cancel_open_circle(&env, circle_id, circle);
@@ -506,12 +517,18 @@ impl CircleContract {
         // Before the second `require_auth`: one address cannot authorize the
         // same invocation twice, which would surface as a host auth error.
         if new_creator == creator {
-            panic_with_error!(&env, Error::BadParams);
+            fail(
+                &env,
+                Error::BadParams,
+                "transfer_creator",
+                Some(circle_id),
+                Some(&creator),
+            );
         }
         new_creator.require_auth();
         let mut circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_open(&circle, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_open(&circle, circle_id, &env);
         // Panics `NotMember` for an address that is not in the circle.
         storage::read_member(&env, circle_id, &new_creator);
 
@@ -519,7 +536,13 @@ impl CircleContract {
         let new_key = DataKey::OpenCircles(new_creator.clone());
         let new_count: u32 = env.storage().persistent().get(&new_key).unwrap_or(0);
         if new_count >= config.open_circle_cap {
-            panic_with_error!(&env, Error::OpenCircleCapExceeded);
+            fail(
+                &env,
+                Error::OpenCircleCapExceeded,
+                "transfer_creator",
+                Some(circle_id),
+                Some(&creator),
+            );
         }
         env.storage().persistent().set(&new_key, &(new_count + 1));
         extend_persistent(&env, &new_key);
@@ -605,12 +628,18 @@ impl CircleContract {
         member.require_auth();
         require_not_paused(&env);
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_circle_active(&circle, &env);
+        validation::validate_circle_active(&circle, circle_id, &env);
         if env.ledger().timestamp() < circle.started_at {
-            panic_with_error!(&env, Error::NotStarted);
+            fail(
+                &env,
+                Error::NotStarted,
+                "prepay_contribution",
+                Some(circle_id),
+                Some(&member),
+            );
         }
         let mut state = storage::read_member(&env, circle_id, &member);
-        validation::validate_active_member(&state, &env);
+        validation::validate_active_member(&state, circle_id, &member, &env);
 
         let current_paid = storage::is_paid(&env, circle_id, circle.current_cycle, &member);
         // Cycles after the current one that still exist in this circle.
@@ -626,10 +655,27 @@ impl CircleContract {
             || cycles > future_cycles + u32::from(!current_paid)
             || state.prepaid_cycles + new_future > future_cycles
         {
-            panic_with_error!(&env, Error::BadParams);
+            fail(
+                &env,
+                Error::BadParams,
+                "prepay_contribution",
+                Some(circle_id),
+                Some(&member),
+            );
         }
 
-        let amount = circle.contribution * cycles as i128;
+        let amount = circle
+            .contribution
+            .checked_mul(i128::from(cycles))
+            .unwrap_or_else(|| {
+                fail(
+                    &env,
+                    Error::Overflow,
+                    "prepay_contribution",
+                    Some(circle_id),
+                    Some(&member),
+                )
+            });
         token::Client::new(&env, &circle.token).transfer(
             &member,
             env.current_contract_address(),
@@ -690,10 +736,16 @@ impl CircleContract {
     pub fn set_payout_order(env: Env, circle_id: u32, creator: Address, order: Vec<Address>) {
         creator.require_auth();
         let circle = storage::read_circle(&env, circle_id);
-        validation::validate_is_creator(&circle, &creator, &env);
-        validation::validate_circle_active(&circle, &env);
+        validation::validate_is_creator(&circle, circle_id, &creator, &env);
+        validation::validate_circle_active(&circle, circle_id, &env);
         if circle.current_cycle != 0 {
-            panic_with_error!(&env, Error::BadStatus);
+            fail(
+                &env,
+                Error::BadStatus,
+                "set_payout_order",
+                Some(circle_id),
+                Some(&creator),
+            );
         }
         let members = storage::read_members(&env, circle_id);
         // Require every active member to co-sign.
@@ -705,11 +757,23 @@ impl CircleContract {
         }
         // Validate that order is a permutation of the member list.
         if order.len() != members.len() {
-            panic_with_error!(&env, Error::BadOrder);
+            fail(
+                &env,
+                Error::BadOrder,
+                "set_payout_order",
+                Some(circle_id),
+                Some(&creator),
+            );
         }
         for m in members.iter() {
             if !order.contains(&m) {
-                panic_with_error!(&env, Error::BadOrder);
+                fail(
+                    &env,
+                    Error::BadOrder,
+                    "set_payout_order",
+                    Some(circle_id),
+                    Some(&creator),
+                );
             }
         }
         storage::write_payout_order(&env, circle_id, &order);
@@ -724,7 +788,7 @@ impl CircleContract {
         let mut config: GlobalConfig = storage::read_config(&env);
         config.admin.require_auth();
         if fee_bps > MAX_FEE_BPS {
-            panic_with_error!(&env, Error::FeeTooHigh);
+            fail(&env, Error::FeeTooHigh, "set_fee", None, None);
         }
         config.fee_bps = fee_bps;
         config.fee_recipient = fee_recipient;
@@ -829,11 +893,33 @@ impl CircleContract {
         let st_a = storage::read_member(&env, circle_id, &a);
         let st_b = storage::read_member(&env, circle_id, &b);
         if st_a.received || !st_a.is_active() || st_b.received || !st_b.is_active() {
-            panic_with_error!(&env, Error::CannotSwap);
+            fail(
+                &env,
+                Error::CannotSwap,
+                "swap_positions",
+                Some(circle_id),
+                None,
+            );
         }
         let mut members = storage::read_members(&env, circle_id);
-        let idx_a = members.first_index_of(&a).unwrap();
-        let idx_b = members.first_index_of(&b).unwrap();
+        let idx_a = members.first_index_of(&a).unwrap_or_else(|| {
+            fail(
+                &env,
+                Error::NotMember,
+                "swap_positions",
+                Some(circle_id),
+                Some(&a),
+            )
+        });
+        let idx_b = members.first_index_of(&b).unwrap_or_else(|| {
+            fail(
+                &env,
+                Error::NotMember,
+                "swap_positions",
+                Some(circle_id),
+                Some(&b),
+            )
+        });
         members.set(idx_a, b.clone());
         members.set(idx_b, a.clone());
         storage::write_members(&env, circle_id, &members);
@@ -857,7 +943,7 @@ impl CircleContract {
 
     pub fn cycle_deadline(env: Env, circle_id: u32) -> u64 {
         let circle = storage::read_circle(&env, circle_id);
-        circle.started_at + (circle.current_cycle as u64 + 1) * circle.period_secs
+        settlement::cycle_deadline(&env, circle_id, &circle, circle.current_cycle)
     }
 
     pub fn total_circles(env: Env) -> u32 {
@@ -896,7 +982,7 @@ impl CircleContract {
     pub fn payout_position(env: Env, circle_id: u32, member: Address) -> u32 {
         let members = storage::read_members(&env, circle_id);
         let member_state = storage::read_member(&env, circle_id, &member);
-        validation::validate_active_member(&member_state, &env);
+        validation::validate_active_member(&member_state, circle_id, &member, &env);
         let mut pos = 0u32;
         for m in members.iter() {
             let state = storage::read_member(&env, circle_id, &m);
@@ -907,7 +993,13 @@ impl CircleContract {
                 pos += 1;
             }
         }
-        panic_with_error!(&env, Error::NotMember)
+        fail(
+            &env,
+            Error::NotMember,
+            "payout_position",
+            Some(circle_id),
+            Some(&member),
+        )
     }
 
     /// Returns `true` when `member` is currently in the circle's member list,
@@ -1020,7 +1112,7 @@ impl CircleContract {
         let members = storage::read_members(&env, circle_id);
         let cycle = circle.current_cycle;
         let now = env.ledger().timestamp();
-        let deadline = circle.started_at + (cycle as u64 + 1) * circle.period_secs;
+        let deadline = settlement::cycle_deadline(&env, circle_id, &circle, cycle);
         if now > deadline {
             return true;
         }
@@ -1071,7 +1163,7 @@ fn require_not_paused(env: &Env) {
         .get(&DataKey::Paused)
         .unwrap_or(false)
     {
-        panic_with_error!(env, Error::Paused);
+        fail(env, Error::Paused, "require_not_paused", None, None);
     }
 }
 
@@ -1143,16 +1235,29 @@ fn create_circle_inner(
     creator.require_auth();
     require_not_paused(&env);
     if join_deadline.is_some_and(|deadline| deadline <= env.ledger().timestamp()) {
-        panic_with_error!(&env, Error::BadParams);
+        fail(
+            &env,
+            Error::BadParams,
+            "create_circle_inner",
+            None,
+            Some(&creator),
+        );
     }
     validation::validate_create_params(contribution, deposit, size, period_secs, &env);
+    validation::validate_cycle_span(size, period_secs, &env);
     validation::validate_circle_metadata(&name, &description, &env);
 
     // #218: cap the keeper reward the creator may configure. Without this a
     // creator could set `keeper_reward_bps` to 10 000 and drain every
     // slashed unit to whoever calls `settle_cycle`.
     if keeper_reward_bps > MAX_KEEPER_REWARD_BPS {
-        panic_with_error!(&env, Error::BadParams);
+        fail(
+            &env,
+            Error::BadParams,
+            "create_circle_inner",
+            None,
+            Some(&creator),
+        );
     }
 
     // #260: when the token allow-list is enforced, reject any token that is
@@ -1169,7 +1274,13 @@ fn create_circle_inner(
             .get(&DataKey::TokenAllowed(token.clone()))
             .unwrap_or(false)
     {
-        panic_with_error!(&env, Error::TokenNotAllowed);
+        fail(
+            &env,
+            Error::TokenNotAllowed,
+            "create_circle_inner",
+            None,
+            Some(&creator),
+        );
     }
 
     let config: GlobalConfig = storage::read_config(&env);
@@ -1177,7 +1288,13 @@ fn create_circle_inner(
     let open_key = DataKey::OpenCircles(creator.clone());
     let open_count: u32 = env.storage().persistent().get(&open_key).unwrap_or(0);
     if open_count >= config.open_circle_cap {
-        panic_with_error!(&env, Error::OpenCircleCapExceeded);
+        fail(
+            &env,
+            Error::OpenCircleCapExceeded,
+            "create_circle_inner",
+            None,
+            Some(&creator),
+        );
     }
 
     let id: u32 = env.storage().instance().get(&DataKey::Count).unwrap_or(0);
@@ -1191,7 +1308,13 @@ fn create_circle_inner(
     if config.creation_fee > 0 {
         let fee_token: Address = match &config.creation_fee_token {
             Some(token) => token.clone(),
-            None => panic_with_error!(&env, Error::BadParams),
+            None => fail(
+                &env,
+                Error::BadParams,
+                "create_circle_inner",
+                None,
+                Some(&creator),
+            ),
         };
         token::Client::new(&env, &fee_token).transfer(
             &creator,
@@ -1264,14 +1387,20 @@ fn contribute_inner(env: Env, circle_id: u32, payer: Address, member: Address, o
     payer.require_auth();
     require_not_paused(&env);
     let circle = storage::read_circle(&env, circle_id);
-    validation::validate_circle_active(&circle, &env);
+    validation::validate_circle_active(&circle, circle_id, &env);
     if env.ledger().timestamp() < circle.started_at {
-        panic_with_error!(&env, Error::NotStarted);
+        fail(
+            &env,
+            Error::NotStarted,
+            "contribute_inner",
+            Some(circle_id),
+            Some(&member),
+        );
     }
     let state = storage::read_member(&env, circle_id, &member);
-    validation::validate_active_member(&state, &env);
+    validation::validate_active_member(&state, circle_id, &member, &env);
     let paid = storage::is_paid_or_prepaid(&env, circle_id, circle.current_cycle, &member, &state);
-    validation::validate_not_paid(paid, &env);
+    validation::validate_not_paid(paid, circle_id, &member, &env);
     token::Client::new(&env, &circle.token).transfer(
         &payer,
         env.current_contract_address(),
@@ -1310,16 +1439,22 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
     member.require_auth();
     require_not_paused(&env);
     let mut circle = storage::read_circle(&env, circle_id);
-    validation::validate_circle_open(&circle, &env);
+    validation::validate_circle_open(&circle, circle_id, &env);
     if circle
         .join_deadline
         .is_some_and(|deadline| env.ledger().timestamp() > deadline)
     {
-        panic_with_error!(&env, Error::JoinClosed);
+        fail(
+            &env,
+            Error::JoinClosed,
+            "join_circle_inner",
+            Some(circle_id),
+            Some(&member),
+        );
     }
     let mut members = storage::read_members(&env, circle_id);
-    validation::validate_not_member(&members, &member, &env);
-    validation::validate_not_full(&members, circle.size, &env);
+    validation::validate_not_member(&members, circle_id, &member, &env);
+    validation::validate_not_full(&members, circle.size, circle_id, &env);
 
     if circle.invite_only {
         // Two ways in (#38): the creator's per-address allow-list (`invite`)
@@ -1338,9 +1473,21 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
         };
         if !invited && !valid_code {
             if circle.invite_hash.is_some() {
-                panic_with_error!(&env, Error::Unauthorized);
+                fail(
+                    &env,
+                    Error::Unauthorized,
+                    "join_circle_inner",
+                    Some(circle_id),
+                    Some(&member),
+                );
             }
-            panic_with_error!(&env, Error::NotInvited);
+            fail(
+                &env,
+                Error::NotInvited,
+                "join_circle_inner",
+                Some(circle_id),
+                Some(&member),
+            );
         }
         // An invitation is single-use: whichever way in was used, a later
         // rejoin after leaving needs a fresh invite (or a fresh code).
@@ -1358,7 +1505,13 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
         let config = storage::read_config(&env);
         let rep = ReputationClient::new(&env, &config.reputation);
         if rep.get_reputation(&member).defaulted > max {
-            panic_with_error!(&env, Error::TooManyDefaults);
+            fail(
+                &env,
+                Error::TooManyDefaults,
+                "join_circle_inner",
+                Some(circle_id),
+                Some(&member),
+            );
         }
     }
 
@@ -1366,7 +1519,13 @@ fn join_circle_inner(env: Env, circle_id: u32, member: Address, invite_code: Opt
         let config = storage::read_config(&env);
         let rep = ReputationClient::new(&env, &config.reputation);
         if rep.get_score(&member) < min {
-            panic_with_error!(&env, Error::ScoreTooLow);
+            fail(
+                &env,
+                Error::ScoreTooLow,
+                "join_circle_inner",
+                Some(circle_id),
+                Some(&member),
+            );
         }
     }
 
@@ -1446,3 +1605,4 @@ mod test_issues_38_39_40_41;
 
 #[cfg(test)]
 mod test_token_auth;
+mod test_issue_344;

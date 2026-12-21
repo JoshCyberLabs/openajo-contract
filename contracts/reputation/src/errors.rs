@@ -1,4 +1,4 @@
-use soroban_sdk::contracterror;
+use soroban_sdk::{contracterror, log, panic_with_error, Address, Env, Symbol};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -75,6 +75,20 @@ impl Error {
             Error::StakeLocked => "the stake is still locked",
         }
     }
+}
+
+/// Raises `error`, after writing where it happened and for whom to the
+/// diagnostic log (compiled out of the release build). See `circle::errors::fail`.
+pub fn fail(env: &Env, error: Error, site: &'static str, member: Option<&Address>) -> ! {
+    log!(
+        env,
+        "contract error: code, message, function, member",
+        error.code(),
+        soroban_sdk::String::from_str(env, error.message()),
+        Symbol::new(env, site),
+        member.cloned()
+    );
+    panic_with_error!(env, error)
 }
 
 #[cfg(test)]
